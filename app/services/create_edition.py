@@ -1,0 +1,223 @@
+import argparse
+import json
+import re
+from datetime import date
+from html import unescape
+from pathlib import Path
+
+import httpx
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.db.models import Article, Edition, EditionStory, Source
+from app.db.session import SessionLocal
+
+
+ROOT_DIRECTORY = Path(__file__).resolve().parents[2]
+ACCENT_COLORS = ("purple", "cyan", "lime", "purple", "cyan")
+
+
+def clean_text(value: str | None) -> str:
+    text = re.sub(r"<[^>]+>", " ", value or "")
+    return re.sub(r"\s+", " ", unescape(text)).strip()
+
+
+def trim(value: str, length: int) -> str:
+    return value if len(value) <= length else f"{value[: length - 1].rstrip()}…"
+
+
+def parse_response(value: str) -> dict[str, str]:
+    start = value.find("{")
+    end = value.rfind("}")
+    if start == -1 or end == -1:
+        raise ValueError("The local model did not return JSON.")
+    response = json.loads(value[start : end + 1])
+    return {
+        "category": trim(clean_text(response["category"]).upper(), 60),
+        "summary": trim(clean_text(response["summary"]), 260),
+        "why_it_matters": trim(clean_text(response["why_it_matters"]), 260),
+    }
+
+
+def fallback_copy(article: Article, source: Source) -> dict[str, str]:
+    summary = clean_text(article.summary)
+    return {
+        "category": source.source_type.upper(),
+        "summary": trim(summary or article.title, 260),
+        "why_it_matters": "Review this source update before publishing the edition.",
+    }
+
+
+def find_preview_image(article_url: str) -> str | None:
+    try:
+        with httpx.Client(
+            timeout=20,
+            follow_redirects=True,
+            headers={"User-Agent": "DailyAIBrief/1.0"},
+        ) as client:
+            response = client.get(article_url)
+            response.raise_for_status()
+    except httpx.HTTPError as error:
+        print(f"Could not find a preview image for {article_url}: {error}")
+        return None
+
+    match = re.search(
+        r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)',
+        response.text,
+        flags=re.IGNORECASE,
+    )
+    if match is None:
+        return None
+    image_url = unescape(match.group(1)).strip()
+    return image_url if image_url.startswith(("https://", "http://")) else None
+
+
+def generate_copy(article: Article, source: Source) -> dict[str, str]:
+    settings = get_settings()
+    prompt = f"""You are the editor of Daily AI Brief. Use only the provided source information.
+Return valid JSON with exactly these keys: category, summary, why_it_matters.
+category: 1 to 3 uppercase words.
+summary: one neutral sentence, 35 words or fewer.
+why_it_matters: one cautious sentence, 30 words or fewer.
+Do not invent facts, figures, or claims. Do not use markdown.
+
+Source: {source.name}
+Title: {article.title}
+Feed summary: {clean_text(article.summary)}
+"""
+    with httpx.Client(timeout=120) as client:
+        response = client.post(
+            f"{settings.ollama_url}/api/generate",
+            json={
+                "model": settings.ollama_model,
+                "prompt": prompt,
+                "format": "json",
+                "stream": False,
+                "options": {"temperature": 0.2, "num_predict": 220},
+            },
+        )
+        response.raise_for_status()
+    return parse_response(response.json()["response"])
+
+
+def select_articles() -> list[tuple[Article, Source]]:
+    with SessionLocal() as session:
+        selected_article_ids = select(EditionStory.article_id)
+        rows = session.execute(
+            select(Article, Source)
+            .join(Source, Article.source_id == Source.id)
+            .where(Article.status == "new", Article.id.not_in(selected_article_ids))
+            .order_by(Article.published_at.desc().nulls_last(), Article.first_seen_at.desc())
+            .limit(100)
+        ).all()
+
+        chosen = []
+        source_ids = set()
+        for article, source in rows:
+            if source.id in source_ids:
+                continue
+            chosen.append((article, source))
+            source_ids.add(source.id)
+            if len(chosen) == 5:
+                break
+        return chosen
+
+
+def select_existing_edition_articles(edition_date: date) -> list[tuple[Article, Source]]:
+    with SessionLocal() as session:
+        return session.execute(
+            select(Article, Source)
+            .join(Source, Article.source_id == Source.id)
+            .join(EditionStory, EditionStory.article_id == Article.id)
+            .join(Edition, Edition.id == EditionStory.edition_id)
+            .where(Edition.edition_date == edition_date)
+            .order_by(EditionStory.position)
+        ).all()
+
+
+def create_edition(edition_date: date, refresh: bool = False) -> Path:
+    existing_selection = select_existing_edition_articles(edition_date)
+    if existing_selection and not refresh:
+        raise RuntimeError(
+            f"An edition already exists for {edition_date.isoformat()}. Use --refresh to rebuild its local draft."
+        )
+
+    selected = existing_selection if refresh else select_articles()
+    if len(selected) < 5:
+        raise RuntimeError("At least five unselected articles are required to create an edition.")
+
+    stories = []
+    for position, (article, source) in enumerate(selected, start=1):
+        try:
+            copy = generate_copy(article, source)
+        except (httpx.HTTPError, KeyError, ValueError, json.JSONDecodeError) as error:
+            print(f"Using fallback copy for article {article.id}: {error}")
+            copy = fallback_copy(article, source)
+
+        stories.append(
+            {
+                "article_id": article.id,
+                "source": source.name.upper(),
+                "category": copy["category"],
+                "title": article.title,
+                "summary": copy["summary"],
+                "impact": copy["why_it_matters"],
+                "visual_label": copy["category"],
+                "image_url": find_preview_image(article.url),
+                "accent": ACCENT_COLORS[position - 1],
+            }
+        )
+
+    output_directory = ROOT_DIRECTORY / "output" / "drafts" / edition_date.isoformat()
+    output_directory.mkdir(parents=True, exist_ok=True)
+    draft_file = output_directory / "edition.json"
+    payload = {
+        "edition_date": edition_date.strftime("%b %d, %Y").upper(),
+        "tagline": "REAL NEWS. BIG IDEAS.",
+        "stories": [{key: value for key, value in story.items() if key != "article_id"} for story in stories],
+    }
+    draft_file.write_text(json.dumps(payload, indent=2) + "\n")
+
+    with SessionLocal() as session:
+        existing = session.scalar(
+            select(Edition).where(Edition.edition_date == edition_date)
+        )
+        if existing is not None:
+            return draft_file
+
+        edition = Edition(
+            edition_date=edition_date,
+            output_directory=str(output_directory),
+        )
+        session.add(edition)
+        session.flush()
+        for position, story in enumerate(stories, start=1):
+            session.add(
+                EditionStory(
+                    edition_id=edition.id,
+                    article_id=story["article_id"],
+                    position=position,
+                    category=story["category"],
+                    summary=story["summary"],
+                    why_it_matters=story["impact"],
+                )
+            )
+        session.commit()
+    return draft_file
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Create a local Daily AI Brief draft edition.")
+    parser.add_argument("--date", type=date.fromisoformat, default=date.today())
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Rebuild the local draft file for an existing edition without changing its stories.",
+    )
+    arguments = parser.parse_args()
+    draft_file = create_edition(arguments.date, refresh=arguments.refresh)
+    print(f"Created draft edition: {draft_file}")
+
+
+if __name__ == "__main__":
+    main()

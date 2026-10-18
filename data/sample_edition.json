@@ -1,0 +1,51 @@
+{
+  "edition_date": "OCT 17, 2026",
+  "tagline": "REAL NEWS. BIG IDEAS.",
+  "stories": [
+    {
+      "category": "AI ADOPTION",
+      "title": "How Itaú is building generative AI for its entire customer base",
+      "summary": "A large financial institution is expanding generative AI across customer experiences and internal operations.",
+      "impact": "The next wave of AI progress may be measured by reliable, everyday deployment—not just model launches.",
+      "source": "OPENAI NEWS",
+      "visual_label": "AI AT SCALE",
+      "accent": "purple"
+    },
+    {
+      "category": "AI + SCIENCE",
+      "title": "Grounding AI agents in biological reality",
+      "summary": "Researchers are exploring building blocks for agents that can help plan and operate autonomous wet labs.",
+      "impact": "AI could accelerate scientific workflows when models are paired with real-world measurement and safeguards.",
+      "source": "GOOGLE RESEARCH",
+      "visual_label": "BIOLOGICAL SYSTEMS",
+      "accent": "cyan"
+    },
+    {
+      "category": "AI INFRASTRUCTURE",
+      "title": "Code, test, and deploy on one machine",
+      "summary": "New local AI hardware targets a tighter loop between building, testing, and running production systems.",
+      "impact": "Lower-friction infrastructure can make advanced AI development more accessible to smaller teams.",
+      "source": "NVIDIA TECHNICAL BLOG",
+      "visual_label": "LOCAL COMPUTE",
+      "accent": "lime"
+    },
+    {
+      "category": "OPEN MODELS",
+      "title": "An open-weight model for agentic coding on AWS",
+      "summary": "A new model release focuses on coding workflows that combine planning, tools, and iterative execution.",
+      "impact": "Open-weight systems give teams more control over how coding agents are evaluated and deployed.",
+      "source": "AWS MACHINE LEARNING",
+      "visual_label": "AGENTIC WORKFLOWS",
+      "accent": "purple"
+    },
+    {
+      "category": "LANGUAGE MODELS",
+      "title": "Scaling Indic pretraining with an open data pipeline",
+      "summary": "A large-scale effort explores how broader data coverage can improve language-model support for Indic languages.",
+      "impact": "Useful AI needs stronger performance across languages—not only the most represented ones.",
+      "source": "HUGGING FACE",
+      "visual_label": "LANGUAGE ACCESS",
+      "accent": "cyan"
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+[[sources]]
+name = "OpenAI News"
+feed_url = "https://openai.com/news/rss.xml"
+source_type = "company"
+enabled = true
+
+[[sources]]
+name = "Hugging Face Blog"
+feed_url = "https://huggingface.co/blog/feed.xml"
+source_type = "company"
+enabled = true
+
+[[sources]]
+name = "Google Research Blog"
+feed_url = "https://research.google/blog/rss/"
+source_type = "research"
+enabled = true
+
+[[sources]]
+name = "Google AI Blog"
+feed_url = "https://blog.google/technology/ai/rss/"
+source_type = "company"
+enabled = true
+
+[[sources]]
+name = "NVIDIA Technical Blog"
+feed_url = "https://developer.nvidia.com/blog/feed/"
+source_type = "company"
+enabled = true
+
+[[sources]]
+name = "AWS Machine Learning Blog"
+feed_url = "https://aws.amazon.com/blogs/machine-learning/feed/"
+source_type = "company"
+enabled = true
+
+[[sources]]
+name = "Apple Machine Learning Research"
+feed_url = "https://machinelearning.apple.com/rss.xml"
+source_type = "research"
+enabled = true
+
+[[sources]]
+name = "Google DeepMind"
+feed_url = "https://deepmind.google/blog/rss.xml"
+source_type = "research"
+enabled = true
+
+[[sources]]
+name = "Berkeley AI Research"
+feed_url = "https://bair.berkeley.edu/blog/feed.xml"
+source_type = "research"
+enabled = true
+
+[[sources]]
+name = "IBM Research"
+feed_url = "https://research.ibm.com/rss"
+source_type = "research"
+enabled = true
+
+[[sources]]
+name = "Ai2"
+feed_url = "https://allenai.org/rss.xml"
+source_type = "research"
+enabled = true

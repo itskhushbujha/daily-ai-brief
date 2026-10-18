@@ -1,0 +1,18 @@
+{
+  "name": "daily-ai-brief",
+  "version": "1.0.0",
+  "description": "Local-first tooling for collecting curated AI news and preparing a daily Instagram carousel.",
+  "main": "index.js",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "render:sample": "node scripts/render_carousel.mjs data/sample_edition.json"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "playwright": "^1.64.1"
+  }
+}

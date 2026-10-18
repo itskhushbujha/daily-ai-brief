@@ -1,0 +1,11 @@
+[[sources]]
+name = "Google Research Blog"
+feed_url = "https://research.google/blog/rss/"
+source_type = "research"
+enabled = true
+
+[[sources]]
+name = "Intentional Test Failure"
+feed_url = "http://127.0.0.1:1/feed.xml"
+source_type = "test"
+enabled = true
