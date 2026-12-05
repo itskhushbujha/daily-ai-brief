@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, unlink } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -133,6 +133,7 @@ const closingContent = () => `
   <div class="footer"><span>${escapeHtml(edition.tagline)}</span><span>07 / 07</span></div>`;
 
 await clearPreviousSlides();
+await copyFile(inputFile, path.join(destination, "edition.json"));
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1080, height: 1350 }, deviceScaleFactor: 1 });
 

@@ -46,6 +46,35 @@ python -m app.services.create_edition
 node scripts/render_carousel.mjs output/drafts/YYYY-MM-DD/edition.json
 ```
 
+## Instagram publishing
+
+The publisher turns the seven local PNG slides into JPEGs and creates an editable
+caption manifest. This first command does not publish anything:
+
+```bash
+python -m app.services.publish_instagram output/drafts/YYYY-MM-DD
+```
+
+Upload the generated `instagram/` JPEGs to a public HTTPS directory (Meta needs
+to fetch each image by URL), then set these private values in `.env`:
+
+```dotenv
+INSTAGRAM_ACCESS_TOKEN=...
+INSTAGRAM_USER_ID=...
+INSTAGRAM_ASSET_BASE_URL=https://cdn.example.com/daily-ai-brief/2026-12-05/instagram
+```
+
+The account must be an Instagram Professional account authorized for your Meta
+app with the `instagram_business_content_publishing` permission. Review
+`instagram/instagram-manifest.json`, then explicitly publish:
+
+```bash
+python -m app.services.publish_instagram output/drafts/YYYY-MM-DD --publish
+```
+
+Use `--caption "..."` to override the draft caption. Tokens are never stored in
+the repository; `.env` is already ignored by Git.
+
 ### Daily local schedule
 
 The collector can run at 9:00 AM local time using launchd on macOS.

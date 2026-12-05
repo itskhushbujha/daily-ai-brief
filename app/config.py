@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg:///daily_ai_brief"
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "llama3.2:latest"
+    instagram_access_token: str | None = None
+    instagram_user_id: str | None = None
+    instagram_asset_base_url: str | None = None
+    instagram_graph_api_base_url: str = "https://graph.instagram.com"
 
 
 @lru_cache
