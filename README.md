@@ -57,6 +57,14 @@ zsh scripts/run_daily_draft.sh
 
 The result is saved in `output/drafts/YYYY-MM-DD/`, including `edition.json` and seven PNGs. A rerun refreshes an existing day's story selection. The script stops if the model cannot produce usable copy; check that Ollama is running and the configured model is installed. Review the copy against its sources before publishing.
 
+To replace an existing draft's stories, collect first, then run the following with the desired date. It selects unused articles from five different sources published within the preceding seven days; it stops if there are too few. Existing Instagram posts are unaffected.
+
+```bash
+.venv/bin/python -m app.services.collector
+.venv/bin/python -m app.services.create_edition --date YYYY-MM-DD --reselect
+node scripts/render_carousel.mjs output/drafts/YYYY-MM-DD/edition.json
+```
+
 For individual steps:
 
 ```bash

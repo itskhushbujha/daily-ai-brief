@@ -1,12 +1,12 @@
 import argparse
 import json
 import re
-from datetime import date
+from datetime import UTC, date, datetime, time, timedelta
 from html import unescape
 from pathlib import Path
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.config import get_settings
 from app.db.models import Article, Edition, EditionStory, Source
@@ -110,15 +110,17 @@ Feed summary: {clean_text(article.summary)}
     raise RuntimeError("Could not generate model copy.")
 
 
-def select_articles() -> list[tuple[Article, Source]]:
+def select_articles(edition_date: date) -> list[tuple[Article, Source]]:
     with SessionLocal() as session:
         selected_article_ids = select(EditionStory.article_id)
+        end = datetime.combine(edition_date + timedelta(days=1), time.min, tzinfo=UTC)
+        start = end - timedelta(days=7)
         rows = session.execute(
             select(Article, Source)
             .join(Source, Article.source_id == Source.id)
-            .where(Article.status == "new", Article.id.not_in(selected_article_ids))
+            .where(Article.status == "new", Article.id.not_in(selected_article_ids),
+                   Article.published_at >= start, Article.published_at < end)
             .order_by(Article.published_at.desc().nulls_last(), Article.first_seen_at.desc())
-            .limit(100)
         ).all()
 
         chosen = []
@@ -145,16 +147,21 @@ def select_existing_edition_articles(edition_date: date) -> list[tuple[Article, 
         ).all()
 
 
-def create_edition(edition_date: date, refresh: bool = False) -> Path:
+def create_edition(edition_date: date, refresh: bool = False, reselect: bool = False) -> Path:
     existing_selection = select_existing_edition_articles(edition_date)
-    if existing_selection and not refresh:
+    if existing_selection and not (refresh or reselect):
         raise RuntimeError(
             f"An edition already exists for {edition_date.isoformat()}. Use --refresh to rebuild its local draft."
         )
 
-    selected = existing_selection if existing_selection else select_articles()
+    if reselect:
+        with SessionLocal() as session:
+            existing = session.scalar(select(Edition).where(Edition.edition_date == edition_date))
+            if existing and existing.status != "draft":
+                raise RuntimeError("Only draft editions can have their stories replaced.")
+    selected = existing_selection if existing_selection and not reselect else select_articles(edition_date)
     if len(selected) < 5:
-        raise RuntimeError("At least five unselected articles are required to create an edition.")
+        raise RuntimeError("At least five unselected articles from different sources published in the last seven days are required.")
 
     stories = []
     for position, (article, source) in enumerate(selected, start=1):
@@ -189,21 +196,22 @@ def create_edition(edition_date: date, refresh: bool = False) -> Path:
         "tagline": "REAL NEWS. BIG IDEAS.",
         "stories": [{key: value for key, value in story.items() if key != "article_id"} for story in stories],
     }
-    draft_file.write_text(json.dumps(payload, indent=2) + "\n")
-
     with SessionLocal() as session:
         existing = session.scalar(
             select(Edition).where(Edition.edition_date == edition_date)
         )
-        if existing is not None:
+        if existing is not None and not reselect:
+            draft_file.write_text(json.dumps(payload, indent=2) + "\n")
             return draft_file
-
-        edition = Edition(
-            edition_date=edition_date,
-            output_directory=str(output_directory),
-        )
-        session.add(edition)
-        session.flush()
+        if existing is not None:
+            if existing.status != "draft":
+                raise RuntimeError("Only draft editions can have their stories replaced.")
+            session.execute(delete(EditionStory).where(EditionStory.edition_id == existing.id))
+            edition = existing
+        else:
+            edition = Edition(edition_date=edition_date, output_directory=str(output_directory))
+            session.add(edition)
+            session.flush()
         for position, story in enumerate(stories, start=1):
             session.add(
                 EditionStory(
@@ -216,6 +224,7 @@ def create_edition(edition_date: date, refresh: bool = False) -> Path:
                 )
             )
         session.commit()
+    draft_file.write_text(json.dumps(payload, indent=2) + "\n")
     return draft_file
 
 
@@ -227,8 +236,12 @@ def main() -> None:
         action="store_true",
         help="Rebuild the local draft file for an existing edition without changing its stories.",
     )
+    parser.add_argument(
+        "--reselect", action="store_true",
+        help="Replace an existing draft's stories with unselected articles.",
+    )
     arguments = parser.parse_args()
-    draft_file = create_edition(arguments.date, refresh=arguments.refresh)
+    draft_file = create_edition(arguments.date, refresh=arguments.refresh, reselect=arguments.reselect)
     print(f"Created draft edition: {draft_file}")
 
 
