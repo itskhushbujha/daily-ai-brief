@@ -6,12 +6,14 @@ can serve unchanged. Publishing is deliberately opt-in via ``--publish``.
 """
 
 import argparse
+import hashlib
 import json
 import time
 from pathlib import Path
 from urllib.parse import quote
 
 import httpx
+import boto3
 from PIL import Image
 
 from app.config import get_settings
@@ -79,6 +81,59 @@ def public_urls(asset_base_url: str, jpeg_files: list[Path]) -> list[str]:
     if not base.startswith("https://"):
         raise ValueError("INSTAGRAM_ASSET_BASE_URL must be a public HTTPS URL.")
     return [f"{base}/{quote(file.name)}" for file in jpeg_files]
+
+
+def upload_assets(assets_directory: Path, jpeg_files: list[Path]) -> str:
+    """Upload prepared images to configured S3-compatible public storage."""
+    settings = get_settings()
+    if not settings.instagram_s3_bucket or not settings.instagram_asset_base_url:
+        raise ValueError(
+            "Set INSTAGRAM_S3_BUCKET and INSTAGRAM_ASSET_BASE_URL to upload assets automatically."
+        )
+
+    edition_directory = assets_directory.parent.name
+    prefix = settings.instagram_s3_prefix.strip("/")
+    key_prefix = "/".join(part for part in (prefix, edition_directory, "instagram") if part)
+    client = boto3.client(
+        "s3",
+        region_name=settings.instagram_s3_region,
+        endpoint_url=settings.instagram_s3_endpoint_url,
+    )
+    for file in jpeg_files:
+        client.upload_file(
+            str(file),
+            settings.instagram_s3_bucket,
+            f"{key_prefix}/{file.name}",
+            ExtraArgs={"ContentType": "image/jpeg", "CacheControl": "public, max-age=31536000, immutable"},
+        )
+    return f"{settings.instagram_asset_base_url.rstrip('/')}/{edition_directory}/instagram"
+
+
+def upload_cloudinary(assets_directory: Path, jpeg_files: list[Path]) -> list[str]:
+    settings = get_settings()
+    if not all((settings.cloudinary_cloud_name, settings.cloudinary_api_key, settings.cloudinary_api_secret)):
+        raise ValueError("Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET in .env.")
+    urls = []
+    with httpx.Client(timeout=60) as client:
+        for file in jpeg_files:
+            timestamp = str(int(time.time()))
+            public_id = f"daily-ai-brief/{assets_directory.parent.name}/{file.stem}"
+            signature = hashlib.sha1(
+                f"public_id={public_id}&timestamp={timestamp}{settings.cloudinary_api_secret}".encode()
+            ).hexdigest()
+            with file.open("rb") as image:
+                response = client.post(
+                    f"https://api.cloudinary.com/v1_1/{settings.cloudinary_cloud_name}/image/upload",
+                    data={"api_key": settings.cloudinary_api_key, "timestamp": timestamp,
+                          "public_id": public_id, "signature": signature},
+                    files={"file": (file.name, image, "image/jpeg")},
+                )
+            response.raise_for_status()
+            url = response.json()["secure_url"]
+            if not url.startswith("https://"):
+                raise ValueError("Cloudinary returned a non-HTTPS image URL.")
+            urls.append(url)
+    return urls
 
 
 def api_request(client: httpx.Client, method: str, url: str, **data: str) -> dict[str, object]:
@@ -155,6 +210,8 @@ def main() -> None:
     parser.add_argument("slides_directory", type=Path, help="Edition directory containing edition.json and seven PNG slides.")
     parser.add_argument("--caption", help="Caption to use instead of the generated default.")
     parser.add_argument("--asset-base-url", help="Public HTTPS directory containing the prepared JPEGs.")
+    parser.add_argument("--upload", action="store_true", help="Upload JPEGs to configured S3-compatible storage.")
+    parser.add_argument("--cloudinary", action="store_true", help="Upload JPEGs to Cloudinary before publishing.")
     parser.add_argument("--publish", action="store_true", help="Publish to Instagram. Omit to prepare assets only.")
     arguments = parser.parse_args()
 
@@ -173,7 +230,21 @@ def main() -> None:
         return
 
     settings = get_settings()
-    base_url = arguments.asset_base_url or settings.instagram_asset_base_url
+    if not settings.instagram_access_token or not settings.instagram_user_id:
+        raise ValueError("Set INSTAGRAM_ACCESS_TOKEN and INSTAGRAM_USER_ID in .env before publishing.")
+    if arguments.cloudinary:
+        if arguments.upload or arguments.asset_base_url:
+            raise ValueError("--cloudinary cannot be combined with --upload or --asset-base-url.")
+        media_id = publish_carousel(upload_cloudinary(assets_directory, jpeg_files), caption)
+        print(f"Published Instagram carousel: {media_id}")
+        return
+    base_url = arguments.asset_base_url
+    if arguments.upload:
+        if base_url:
+            raise ValueError("Use either --upload or --asset-base-url, not both.")
+        base_url = upload_assets(assets_directory, jpeg_files)
+        print(f"Uploaded JPEG slides to {base_url}")
+    base_url = base_url or settings.instagram_asset_base_url
     if not base_url:
         raise ValueError("Pass --asset-base-url or set INSTAGRAM_ASSET_BASE_URL before publishing.")
     media_id = publish_carousel(public_urls(base_url, jpeg_files), caption)

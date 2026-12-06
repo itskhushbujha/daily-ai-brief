@@ -17,6 +17,13 @@ class Settings(BaseSettings):
     instagram_user_id: str | None = None
     instagram_asset_base_url: str | None = None
     instagram_graph_api_base_url: str = "https://graph.instagram.com"
+    instagram_s3_bucket: str | None = None
+    instagram_s3_region: str | None = None
+    instagram_s3_endpoint_url: str | None = None
+    instagram_s3_prefix: str = "daily-ai-brief"
+    cloudinary_cloud_name: str | None = None
+    cloudinary_api_key: str | None = None
+    cloudinary_api_secret: str | None = None
 
 
 @lru_cache

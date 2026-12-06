@@ -32,11 +32,14 @@ def parse_response(value: str) -> dict[str, str]:
     if start == -1 or end == -1:
         raise ValueError("The local model did not return JSON.")
     response = json.loads(value[start : end + 1])
-    return {
+    result = {
         "category": trim(clean_text(response["category"]).upper(), 60),
         "summary": trim(clean_text(response["summary"]), 260),
         "why_it_matters": trim(clean_text(response["why_it_matters"]), 260),
     }
+    if any(not value or value.endswith("…") for value in result.values()):
+        raise ValueError("The model returned empty or overly long copy.")
+    return result
 
 
 def fallback_copy(article: Article, source: Source) -> dict[str, str]:
@@ -77,8 +80,8 @@ def generate_copy(article: Article, source: Source) -> dict[str, str]:
     prompt = f"""You are the editor of Daily AI Brief. Use only the provided source information.
 Return valid JSON with exactly these keys: category, summary, why_it_matters.
 category: 1 to 3 uppercase words.
-summary: one neutral sentence, 35 words or fewer.
-why_it_matters: one cautious sentence, 30 words or fewer.
+summary: one neutral sentence, at most 25 words and 200 characters.
+why_it_matters: one cautious sentence, at most 20 words and 180 characters.
 Do not invent facts, figures, or claims. Do not use markdown.
 
 Source: {source.name}
@@ -86,18 +89,25 @@ Title: {article.title}
 Feed summary: {clean_text(article.summary)}
 """
     with httpx.Client(timeout=120) as client:
-        response = client.post(
-            f"{settings.ollama_url}/api/generate",
-            json={
-                "model": settings.ollama_model,
-                "prompt": prompt,
-                "format": "json",
-                "stream": False,
-                "options": {"temperature": 0.2, "num_predict": 220},
-            },
-        )
-        response.raise_for_status()
-    return parse_response(response.json()["response"])
+        for attempt in range(3):
+            response = client.post(
+                f"{settings.ollama_url}/api/generate",
+                json={
+                    "model": settings.ollama_model,
+                    "prompt": prompt + ("\nKeep every field short and complete." if attempt else ""),
+                    "format": "json",
+                    "stream": False,
+                    "options": {"temperature": 0.2, "num_predict": 300},
+                },
+            )
+            response.raise_for_status()
+            try:
+                return parse_response(response.json()["response"])
+            except (KeyError, ValueError) as error:
+                if attempt == 2:
+                    raise error
+                print(f"Retrying incomplete model copy for article {article.id}.", flush=True)
+    raise RuntimeError("Could not generate model copy.")
 
 
 def select_articles() -> list[tuple[Article, Source]]:
@@ -142,7 +152,7 @@ def create_edition(edition_date: date, refresh: bool = False) -> Path:
             f"An edition already exists for {edition_date.isoformat()}. Use --refresh to rebuild its local draft."
         )
 
-    selected = existing_selection if refresh else select_articles()
+    selected = existing_selection if existing_selection else select_articles()
     if len(selected) < 5:
         raise RuntimeError("At least five unselected articles are required to create an edition.")
 
@@ -151,8 +161,11 @@ def create_edition(edition_date: date, refresh: bool = False) -> Path:
         try:
             copy = generate_copy(article, source)
         except (httpx.HTTPError, KeyError, ValueError, json.JSONDecodeError) as error:
-            print(f"Using fallback copy for article {article.id}: {error}")
-            copy = fallback_copy(article, source)
+            raise RuntimeError(
+                f"Could not generate complete copy for article {article.id}. "
+                "Ensure Ollama is running and the configured model is available, then retry. "
+                f"Details: {error}"
+            ) from error
 
         stories.append(
             {
