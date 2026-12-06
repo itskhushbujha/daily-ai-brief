@@ -1,126 +1,96 @@
 # Daily AI Brief
 
-Local-first tooling for collecting curated AI news and preparing a daily Instagram carousel.
+A local-first tool that collects AI news, drafts a seven-slide Instagram carousel, and publishes it on demand. Drafts use a local Ollama model; Instagram publishing uploads rendered images to Cloudinary so Meta can fetch them.
 
-## Phase 1: RSS collector
+## Requirements
 
-The collector reads the curated public feeds in `sources.toml`, deduplicates article URLs, and records each collection run in PostgreSQL.
+- macOS with PostgreSQL running and a `daily_ai_brief` database (or a `DATABASE_URL` in `.env`).
+- Python 3, Node.js and npm.
+- [Ollama](https://ollama.com/) running with the `llama3.2:latest` model, or another model configured in `.env`.
+- For publishing: a Cloudinary account and an Instagram Professional account authorized for content publishing through a Meta app.
 
-### Local setup
+## Setup
 
 ```bash
 python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-alembic upgrade head
+.venv/bin/python -m pip install -r requirements.txt
+npm install
+npx playwright install chromium
+.venv/bin/alembic upgrade head
+ollama pull llama3.2
 ```
 
-### Run the collector
+Ensure PostgreSQL and Ollama are running. Configure local settings in `.env` (you can start from `.env.example`):
 
-```bash
-python -m app.services.collector
+```dotenv
+DATABASE_URL=postgresql+psycopg:///daily_ai_brief
+OLLAMA_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=llama3.2:latest
+
+CLOUDINARY_CLOUD_NAME=your_cloud_name
+CLOUDINARY_API_KEY=your_api_key
+CLOUDINARY_API_SECRET=your_api_secret
+INSTAGRAM_USER_ID=your_instagram_account_id
+INSTAGRAM_ACCESS_TOKEN=your_access_token
+
+# For a compatible Facebook Login token; omit for Instagram Login.
+# INSTAGRAM_GRAPH_API_BASE_URL=https://graph.facebook.com/v24.0
 ```
 
-### Review the latest collection
+Keep `.env` private. It and generated output are ignored by Git. Meta permissions and the correct API endpoint depend on the login flow; access tokens can expire and need renewal.
 
-```bash
-python -m app.services.report
-```
+## Create and review a carousel
 
-## Carousel preview
-
-The carousel renderer creates seven local 1080×1350 PNG slides using the dark Daily AI Brief design system.
+Render the sample edition without a database or Ollama:
 
 ```bash
 npm run render:sample
 ```
 
-Images are written to `output/` and can be reviewed before any publishing action.
+The seven 1080 × 1350 PNGs are saved in `output/current/`.
 
-### Create a local draft edition
-
-Ollama runs locally to select five fresh stories and prepare concise draft copy.
+To collect news and generate today's draft:
 
 ```bash
-python -m app.services.create_edition
+zsh scripts/run_daily_draft.sh
+```
+
+The result is saved in `output/drafts/YYYY-MM-DD/`, including `edition.json` and seven PNGs. A rerun refreshes an existing day's story selection. The script stops if the model cannot produce usable copy; check that Ollama is running and the configured model is installed. Review the copy against its sources before publishing.
+
+For individual steps:
+
+```bash
+.venv/bin/python -m app.services.collector
+.venv/bin/python -m app.services.report
+.venv/bin/python -m app.services.create_edition --date YYYY-MM-DD --refresh
 node scripts/render_carousel.mjs output/drafts/YYYY-MM-DD/edition.json
 ```
 
-To collect news and generate today's local carousel in one step, run
-`zsh scripts/run_daily_draft.sh`. The seven PNGs are saved alongside
-`edition.json` in `output/drafts/YYYY-MM-DD/`. This does not post to Instagram.
+## Publish to Instagram
 
-## Instagram publishing
-
-The publisher turns the seven local PNG slides into JPEGs and creates an editable
-caption manifest. This first command does not publish anything:
+Prepare JPEGs and a caption manifest without publishing:
 
 ```bash
-python -m app.services.publish_instagram output/drafts/YYYY-MM-DD
+.venv/bin/python -m app.services.publish_instagram output/drafts/YYYY-MM-DD
 ```
 
-For automatic publishing, configure a public S3-compatible bucket (or upload the
-generated `instagram/` JPEGs yourself). Meta needs public HTTPS URLs for every image.
-Set these private values in `.env`:
-
-```dotenv
-INSTAGRAM_ACCESS_TOKEN=...
-INSTAGRAM_USER_ID=...
-INSTAGRAM_ASSET_BASE_URL=https://cdn.example.com/daily-ai-brief/2026-12-05/instagram
-INSTAGRAM_S3_BUCKET=daily-ai-brief-assets
-INSTAGRAM_S3_REGION=ap-south-1
-INSTAGRAM_S3_PREFIX=daily-ai-brief
-# Optional for Cloudflare R2, MinIO, or another S3-compatible service:
-# INSTAGRAM_S3_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com
-```
-
-The account must be an Instagram Professional account authorized for your Meta
-app with the `instagram_business_content_publishing` permission. Review
-`instagram/instagram-manifest.json`, then explicitly publish:
+Review the slides and `output/drafts/YYYY-MM-DD/instagram/instagram-manifest.json`. To upload the local images to Cloudinary and publish a **real post** immediately:
 
 ```bash
-python -m app.services.publish_instagram output/drafts/YYYY-MM-DD --publish
+.venv/bin/python -m app.services.publish_instagram output/drafts/YYYY-MM-DD --cloudinary --publish
 ```
 
-Use `--caption "..."` to override the draft caption. Tokens are never stored in
-the repository; `.env` is already ignored by Git.
+Use `--caption "Your caption"` to supply a custom caption; editing the manifest alone does not change the caption used on the next run. A successful command prints the Instagram media ID. Avoid rerunning a successful publish command unless you intend to create another post.
 
-### Daily automatic publishing
+Alternatively, the publisher supports S3-compatible storage using `--upload --publish`; configure the `INSTAGRAM_S3_*` settings and public asset base URL in `.env` first. Meta needs public HTTPS image URLs for either hosting method.
 
-Once `.env` contains the Instagram values, AWS/S3 credentials are available to
-the shell (for example through `~/.aws/credentials`), and the bucket is publicly
-served at `INSTAGRAM_ASSET_BASE_URL`, schedule the full pipeline:
+## Optional macOS schedules
+
+Nothing is scheduled by default. If desired, `zsh scripts/install_collector_schedule.sh` schedules collection at 9:00 AM local time, while `zsh scripts/install_daily_publish_schedule.sh` schedules collection, generation, and **automatic Instagram publishing** at 9:30 AM local time. The Mac and its required services must be available. Logs are written to `logs/`.
+
+## Database checks
 
 ```bash
-zsh scripts/install_daily_publish_schedule.sh
+.venv/bin/python -m app.db.healthcheck
+.venv/bin/alembic current
 ```
-
-It collects news, creates or refreshes today’s edition, renders the slides,
-uploads them, and publishes the carousel at 9:30 AM local time. Logs are in
-`logs/publisher.out.log` and `logs/publisher.err.log`. Test the same pipeline
-once manually before enabling the schedule:
-
-```bash
-zsh scripts/run_daily_publish.sh
-```
-
-### Daily collection-only schedule
-
-The collector can run at 9:00 AM local time using launchd on macOS.
-
-```bash
-zsh scripts/install_collector_schedule.sh
-```
-
-Its standard output and errors are stored in `logs/`.
-
-### Database checks
-
-```bash
-python -m app.db.healthcheck
-alembic current
-```
-
-## Publishing this repository
-
-This project is suitable for a public repository after you confirm that `.env` is not added to Git. It intentionally excludes local database settings, generated slides, logs, dependencies, and virtual environments. Never commit Instagram passwords, access tokens, API keys, or downloaded source images.
